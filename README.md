@@ -35,6 +35,29 @@ make status
 | `http://localhost:8100/subgraphs/name/kittycorn/base` | Subgraph queries |
 | `http://localhost:8000` | Otterscan |
 
+## On a server
+
+```bash
+git clone -b feat/kittycorn-fork https://github.com/Crown-Labs/anvil-fork.git
+git clone -b feat/base-deployment --recurse-submodules https://github.com/Crown-Labs/kittycorn-contracts.git
+git clone -b feat/base-fork-network https://github.com/Crown-Labs/v4-subgraph.git
+cd anvil-fork && cp example.env .env
+```
+
+The three checkouts sit side by side. `kittycorn-contracts` needs its submodules: the build copies its `lib` folder.
+
+- **Ports.** Set `BIND_ADDRESS=127.0.0.1`, and move `ANVIL_RPC_PORT`, `GRAPH_PORT` or `OTTERSCAN_PORT` if another
+  stack on the host holds 8545, 8100 or 8000.
+- **Public addresses.** An app served over https reaches only https addresses, so the host's reverse proxy gives
+  the door and the subgraph one https address each (the explorer too, if it is wanted) and forwards every path to
+  the port: the door serves `/`, `/deployment.json`, `/faucet` and `/health`. Set `PUBLIC_RPC_URL` to the door's
+  public address.
+- **Who can reach it.** Whoever reaches the door can use the faucet, and every read of state the fork has not
+  seen yet is a request to `RPC_FORK_URL`. Keep the address inside the team.
+- **Docker.** Compose must know `additional_contexts` (Docker Compose 2.17 or later), and the host must not already
+  have a network named `custom_network` from another stack.
+- **The keeper** runs elsewhere and needs only the door's public address as its `FORK_URL`.
+
 ## Commands
 
 | Command | Effect |

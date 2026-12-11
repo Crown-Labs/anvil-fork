@@ -86,7 +86,7 @@ services:
       - ./proxy:/proxy:ro
       - ${DATA_DIR:-./datadir}:/data:ro
     ports:
-      - "${ANVIL_RPC_PORT:-8545}:8545"
+      - "${BIND_ADDRESS:-0.0.0.0}:${ANVIL_RPC_PORT:-8545}:8545"
     depends_on:
       anvil:
         condition: service_healthy
@@ -127,7 +127,7 @@ services:
       ethereum: "base:http://anvil:8545"
       GRAPH_LOG: info
     ports:
-      - "${GRAPH_PORT:-8100}:8000"
+      - "${BIND_ADDRESS:-0.0.0.0}:${GRAPH_PORT:-8100}:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -164,7 +164,7 @@ services:
     environment:
       ERIGON_URL: ${PUBLIC_RPC_URL:-http://localhost:8545}
     ports:
-      - "${OTTERSCAN_PORT:-8000}:80"
+      - "${BIND_ADDRESS:-0.0.0.0}:${OTTERSCAN_PORT:-8000}:80"
     restart: unless-stopped
 
 # The Blockscout stack in ./blockscout joins this network by name and reads the node at http://anvil:8545.
