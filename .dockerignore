@@ -1,0 +1,7 @@
+.git
+.env
+datadir
+blockscout
+world/contracts/out
+world/contracts/cache
+**/.DS_Store

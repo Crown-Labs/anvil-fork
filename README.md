@@ -1,25 +1,88 @@
-# Anvil fork for local development
-### Docker compose for run fork chain to local chain with block explorer
+# Kittycorn on a fork of Base
 
-## Setup environment
+One Docker Compose stack that gives a team a playable copy of Base with Kittycorn deployed on it: real Aave and
+Uniswap state, blocks that keep coming, prices that follow the live market, real transactions and a synced subgraph.
+
+| Service | What it does |
+|---|---|
+| `anvil` | The chain: a fork of Base (chain id 8453) that mines a block every `BLOCK_TIME` seconds and at once when a transaction arrives, and saves its state |
+| `world` | Gives every Aave reserve a price feed this stack controls and copies real Base's prices onto it every `FEED_INTERVAL` seconds; sets Aave's USDC collateral setting |
+| `deployer` | Deploys Kittycorn once per fork with `kittycorn-contracts/script/deploy/base`, then adds pool liquidity and vault deposits |
+| `postgres`, `ipfs`, `graph-node`, `subgraph` | The indexer and the Kittycorn subgraph, built from `v4-subgraph` for this deployment |
+| `rpc` | The public door: JSON-RPC, a faucet and the deployment manifest |
+| `otterscan` | A block explorer |
+
+The keeper (arbitrage, strategy vaults, liquidations) is not part of this stack. It runs from `kittycorn-keeper`
+against the public door.
+
+## Start
 
 ```bash
-# create .env and require to fill your environment in the .env file
-cp example.env .env
+cp example.env .env   # set RPC_FORK_URL to an archive Base endpoint, and KEEPER_ADDRESS
+make up               # about three minutes the first time, then one
+make status
 ```
-                              
-## Run fork chain
 
-```
-docker compose up -d
-```
-- Anvil RPC: http://127.0.0.1:8545
-- Otter scan: http://127.0.0.1:8000
+`kittycorn-contracts` and `v4-subgraph` must be checked out beside this folder, or `CONTRACTS_DIR` and
+`SUBGRAPH_DIR` must point at them. Their `.env` files never enter a build.
 
-## Run block scout
+| Address | Use |
+|---|---|
+| `http://localhost:8545` | JSON-RPC for wallets, the app, the API and the keeper |
+| `http://localhost:8545/deployment.json` | Every deployed address: Bank, router, Tokenize vaults, pools and the six strategy vaults |
+| `http://localhost:8545/faucet?address=0x…` | Adds 10 ETH, 100,000 USDC, 50 WETH and 2 cbBTC to a wallet |
+| `http://localhost:8100/subgraphs/name/kittycorn/base` | Subgraph queries |
+| `http://localhost:8000` | Otterscan |
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `make up` / `make down` | Start, or stop keeping the state |
+| `make status` | Services, chain head and the subgraph's block |
+| `make logs s=world` | Follow one service |
+| `make faucet a=0x…` | Fund a wallet |
+| `make price a=WETH p=-30` | Hold WETH 30% under the live price; `p=0` restores it, `a=clear` restores all |
+| `make aave m=real` | Put Aave's USDC loan-to-value at 0%, as real Base has it; `m=pre-incident` puts 75% back |
+| `make reset` | Throw the fork away; the next `make up` forks the latest block with the same contract addresses |
+
+## What differs from real Base
+
+- **Prices.** Aave reads every reserve from a price board on the fork. Real Base's Aave prices are copied onto it,
+  so the fork follows the market, and `make price` can bend one. The simulated feeds all carry round data; on
+  real Base the USDC source has none, which is why the Base deployment sets no price-age limit for USDC.
+- **Aave's USDC setting.** Since 29 October 2026 Aave lends nothing against USDC on Base (loan-to-value 0%). The
+  fork starts with the earlier 75%, because the Bank refuses a collateral pool whose asset Aave lends nothing
+  against. `make aave m=real` rehearses today's Base.
+- **Accounts without keys.** The deployer, the price pusher and the faucet are addresses nobody holds a key for;
+  the node accepts their transactions unsigned, and only from inside the stack. The door refuses the node's cheat
+  methods and unsigned sends.
+- **Other markets stand still.** Nobody but this stack and its users trades on the fork, so Uniswap's own pools
+  keep their price from the fork block.
+
+## Using it with a wallet
+
+The fork answers as chain id 8453, so a wallet treats it as Base. Point the wallet's Base network at the door's URL,
+and use a wallet that holds nothing on real Base: a transaction signed for the fork is also valid on real Base, and
+a wallet whose RPC was not changed sends it there.
+
+## Limits worth knowing
+
+- **Old state.** The node answers reads of old state for `HISTORY_BLOCKS` blocks. The subgraph reads contracts at
+  the block of each event, so it is deployed with the contracts and has to stay within that distance of the head.
+  Changing the subgraph's mappings later means `make reset`.
+- **Gas estimates.** The node estimates with the previous block's time, which comes out short for calls that store
+  the block time. The door raises every estimate by `GAS_PAD_PERCENT` (30).
+- **The state file grows** by about 1.5 kB a block and is rewritten whole every `STATE_INTERVAL` seconds. A fork
+  that has run for months is worth resetting.
+- **Restart.** A node resumed from its state would restart its clock at the fork block; `anvil/start.sh` sets the
+  next block's time first. After a crash the last `STATE_INTERVAL` seconds of blocks are gone, and graph-node rolls
+  back to match.
+
+## Blockscout
+
 ```bash
-cd ./blockscout
-docker compose up -d
+cd blockscout && docker compose up -d   # http://localhost
 ```
 
-- Blockscout: http://127.0.0.1:3000
+It joins this stack's network and reads the node directly.
