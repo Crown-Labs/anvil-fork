@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Deploy Kittycorn onto the prepared fork with the contracts repository's own Base script, check the result, then
 # open it for use: liquidity in both pools and a first deposit in each vault. Skips when the fork already has it.
+#
+# Inside the stack the keyless deployer sends, unsigned, straight to the node. From another machine
+# (DEPLOYER_KEY_FILE names a key, RPC the fork's door) the same scripts send signed transactions through the door,
+# the way a deployment reaches a public chain, and the manifest stays in DATA_DIR to be handed to the stack.
 set -euo pipefail
 # Paths given by the caller are relative to where it stands, so they are resolved before moving here.
 CONTRACTS_DIR=$(cd "${CONTRACTS_DIR:?Set CONTRACTS_DIR to a kittycorn-contracts checkout}" && pwd)
@@ -15,9 +19,30 @@ KEEPER_ADDRESS=${KEEPER_ADDRESS:-}
 SEED_VALUE=${SEED_VALUE:-100000000000000}
 SEED_VAULT_DEPOSIT=${SEED_VAULT_DEPOSIT:-20000000000}
 
+outside=false
+[ -z "${DEPLOYER_KEY_FILE:-}" ] || outside=true
+RPC=${RPC%/}
+
 wait_rpc
+if $outside; then
+  # Real Base answers to chain id 8453 too, and a transaction signed for the fork is valid there. Only a fork of
+  # this stack has the price board, created by an account nobody holds a key for, so its code is the proof of
+  # where these transactions are about to go.
+  [ "$(cast code --rpc-url "$RPC" "$(board_address)")" != 0x ] \
+    || { echo "$RPC is not a Kittycorn fork (it has no price board). Nothing was sent." >&2; exit 1; }
+  health=$(curl -fsS --max-time 10 "$RPC/health") && jq -e '.fork == true and .chainId == 8453' <<<"$health" >/dev/null \
+    || { echo "$RPC is not the door of a Kittycorn fork (GET /health). Nothing was sent." >&2; exit 1; }
+  [ -s "$DEPLOYER_KEY_FILE" ] || { echo "No deployer key at $DEPLOYER_KEY_FILE: make key writes one" >&2; exit 1; }
+  key=$(tr -d '[:space:]' < "$DEPLOYER_KEY_FILE")
+  account=$(cast wallet address --private-key "$key")
+  sender=(--private-key "$key" --sender "$account")
+  [ -n "$KEEPER_ADDRESS" ] || { echo "Give the keeper's address (keeper=0x...): without it nobody can run the vaults" >&2; exit 1; }
+else
+  account=$DEPLOYER
+  sender=(--unlocked --sender "$DEPLOYER")
+fi
 if [ -f "$MANIFEST" ] && [ "$(cast code --rpc-url "$RPC" "$(jq -r .bank "$MANIFEST")")" != 0x ]; then
-  log "Kittycorn is already deployed: Bank $(jq -r .bank "$MANIFEST")"; exit 0
+  log "Kittycorn is already deployed: Bank $(jq -r .bank "$MANIFEST"). Remove the earlier deployment.json to deploy another."; exit 0
 fi
 
 # Daily closes that give a market its trend history: ended UTC days only, in the oracle's 8-decimal units.
@@ -44,31 +69,48 @@ export TREND_FILE_ETH TREND_FILE_BTC
 TREND_FILE_ETH=$(trend_history ETHUSDT)
 TREND_FILE_BTC=$(trend_history BTCUSDT)
 
-# The deployer pays the vault seeds, the pool liquidity and the vault deposits from its own balance.
-set_eth "$DEPLOYER" 100
-set_token "$DEPLOYER" "$USDC" 5000000000000
-set_token "$DEPLOYER" "$WETH" 2000000000000000000000
-set_token "$DEPLOYER" "$CBBTC" 6000000000
-rpc anvil_impersonateAccount "$DEPLOYER"
+# The deployer pays the vault seeds, the pool liquidity and the vault deposits from its own balance. The stack
+# sets that balance itself; an outside deployer is funded on the fork's host, where the node's cheat methods are.
+if $outside; then
+  enough() { [ "$(echo "$1 >= $2" | bc)" = 1 ]; }
+  holds() { call "$1" 'balanceOf(address)(uint256)' "$account" | value; }
+  if ! enough "$(cast balance --rpc-url "$RPC" "$account")" "$(cast to-wei 1 ether)" \
+    || ! enough "$(holds "$USDC")" "$DEPLOY_USDC" || ! enough "$(holds "$WETH")" "$DEPLOY_WETH" \
+    || ! enough "$(holds "$CBBTC")" "$DEPLOY_CBBTC"; then
+    echo "The deployer $account does not hold what a deployment spends. On the fork's host: make fund a=$account" >&2
+    exit 1
+  fi
+  ANVIL_INSTANCE=$(jq -r '.instance // ""' <<<"$health")
+else
+  fund_deployer "$DEPLOYER"
+  rpc anvil_impersonateAccount "$DEPLOYER"
+  ANVIL_INSTANCE=$(cast rpc --rpc-url "$RPC" anvil_metadata | jq -r .instanceId)
+fi
+export ANVIL_INSTANCE
 
 # Every role and limit the script reads is set here, empty meaning its default, so nothing leaks in from a .env
 # file in the contracts checkout. The empty key variables keep Forge from loading a key it has no use for.
-export ACCOUNT=$DEPLOYER DEPLOY_OWNER=${OWNER_ADDRESS:-} DEPLOY_KEEPER=$KEEPER_ADDRESS
+export ACCOUNT=$account DEPLOY_OWNER=${OWNER_ADDRESS:-} DEPLOY_KEEPER=$KEEPER_ADDRESS
 export DEPLOY_UPGRADE_OWNER= DEPLOY_GUARDIAN= DEPLOY_FEE_RECIPIENT= DEPLOY_MANAGEMENT_FEE_BPS= DEPLOY_PERFORMANCE_FEE_BPS=
 export DEPLOY_MAX_DEBT_BPS= DEPLOY_MAX_SLIPPAGE_BPS= DEPLOY_MAX_PRICE_DEVIATION_BPS= DEPLOY_MAX_EXECUTION_LOSS_BPS=
 export DEPLOY_LONG_EXPOSURE_BPS=${LONG_EXPOSURE_BPS:-} PRIVATE_KEY= MNEMONIC=
-export ANVIL_INSTANCE; ANVIL_INSTANCE=$(cast rpc --rpc-url "$RPC" anvil_metadata | jq -r .instanceId)
 export DEPLOYMENT_FILE=.anvil-logs/base-fork.json
 export SEED_VALUE SEED_VAULT_DEPOSIT
 
 cd "$CONTRACTS_DIR"
 rm -f "$DEPLOYMENT_FILE"
 log "deploying Kittycorn from $(cat .commit 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo 'an unversioned checkout')"
-forge script script/deploy/base/KittycornDeploy.s.sol --rpc-url "$RPC" --unlocked --sender "$DEPLOYER" --broadcast --slow
-forge script script/deploy/base/KittycornDeploy.s.sol --sig 'verify()' --rpc-url "$RPC" --sender "$DEPLOYER"
+forge script script/deploy/base/KittycornDeploy.s.sol --rpc-url "$RPC" "${sender[@]}" --broadcast --slow
+forge script script/deploy/base/KittycornDeploy.s.sol --sig 'verify()' --rpc-url "$RPC" --sender "$account"
 jq '.confirmed = true' "$DEPLOYMENT_FILE" > "$DEPLOYMENT_FILE.tmp" && mv "$DEPLOYMENT_FILE.tmp" "$DEPLOYMENT_FILE"
-forge script script/deploy/base/KittycornSeed.s.sol --rpc-url "$RPC" --unlocked --sender "$DEPLOYER" --broadcast --slow
-# The manifest the door serves also names the Uniswap pools this stack keeps at its oracle prices.
-jq --arg pools "$REFERENCE_POOLS" '.referencePools = ($pools | split(","))' "$DEPLOYMENT_FILE" > "$MANIFEST.tmp"
-mv "$MANIFEST.tmp" "$MANIFEST"
-log "Kittycorn deployed and seeded: $MANIFEST"
+forge script script/deploy/base/KittycornSeed.s.sol --rpc-url "$RPC" "${sender[@]}" --broadcast --slow
+if $outside; then
+  cp "$DEPLOYMENT_FILE" "$MANIFEST"
+  block=$(jq -r .sourceBlock "$MANIFEST")
+  log "Kittycorn deployed and seeded through $RPC by $account, from block $block (head $(cast block-number --rpc-url "$RPC"))"
+  log "Next, on the fork's host: make manifest f=<this deployment.json>. The subgraph reads the deployment from its"
+  log "first block and the node keeps the state of a limited number of blocks, so do it before anything else."
+else
+  publish_manifest < "$DEPLOYMENT_FILE"
+  log "Kittycorn deployed and seeded: $MANIFEST"
+fi

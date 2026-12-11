@@ -1,6 +1,7 @@
 .git
 .env
 datadir
+outside
 blockscout
 world/contracts/out
 world/contracts/cache

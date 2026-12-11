@@ -47,6 +47,39 @@ set_eth() { rpc anvil_setBalance "$1" "$(cast to-hex "$(cast to-wei "$2" ether)"
 # Set an ERC-20 balance outright: set_token <holder> <token> <amount in the token's raw units>.
 set_token() { rpc anvil_dealERC20 "$1" "$2" "$(cast to-hex "$3")"; }
 
+# What a deployment spends: the vault seeds, the liquidity of both pools and a first deposit in each vault.
+DEPLOY_ETH=100
+DEPLOY_USDC=5000000000000
+DEPLOY_WETH=2000000000000000000000
+DEPLOY_CBBTC=6000000000
+# Give an account those balances outright.
+fund_deployer() {
+  [[ ${1:-} =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "Give the deployer's address" >&2; return 1; }
+  set_eth "$1" "$DEPLOY_ETH" && set_token "$1" "$USDC" "$DEPLOY_USDC" && set_token "$1" "$WETH" "$DEPLOY_WETH" \
+    && set_token "$1" "$CBBTC" "$DEPLOY_CBBTC"
+}
+
+# Publish the deployment manifest given on standard input: the door serves it and the subgraph is built from it.
+# It must be a confirmed Base deployment whose Bank exists on this fork and whose first block the node still
+# keeps the state of. The Uniswap pools this stack keeps at its oracle prices are added to it.
+publish_manifest() {
+  local file=${DATA_DIR:-/data}/deployment.json bank block head
+  refuse() { rm -f "$file.new"; echo "$1 Nothing was published." >&2; }
+  jq --arg pools "$REFERENCE_POOLS" '.referencePools = ($pools | split(","))' > "$file.new" 2>/dev/null \
+    || { refuse "The manifest is not JSON."; return 1; }
+  jq -e '.chainId == 8453 and .confirmed == true' "$file.new" >/dev/null \
+    || { refuse "The manifest is not a confirmed Base deployment."; return 1; }
+  bank=$(jq -r .bank "$file.new"); block=$(jq -r .sourceBlock "$file.new")
+  [ "$(cast code --rpc-url "$RPC" "$bank" 2>/dev/null)" != 0x ] || { refuse "This fork has no Bank at $bank."; return 1; }
+  head=$(cast block-number --rpc-url "$RPC")
+  if [ $((head - block)) -ge $((${HISTORY_BLOCKS:-1000} - 50)) ]; then
+    refuse "The deployment is $((head - block)) blocks old and the node keeps the state of ${HISTORY_BLOCKS:-1000}, so the subgraph can no longer read it: make reset, then deploy again."
+    return 1
+  fi
+  mv "$file.new" "$file"
+  log "manifest published: Bank $bank, deployed $((head - block)) blocks ago"
+}
+
 wait_rpc() {
   for _ in $(seq 1 240); do cast block-number --rpc-url "$RPC" >/dev/null 2>&1 && return 0; sleep 0.5; done
   echo "The fork at $RPC did not answer" >&2; return 1

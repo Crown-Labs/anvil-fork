@@ -89,7 +89,9 @@ createServer(async (request, response) => {
     const url = new URL(request.url, 'http://fork')
     if (request.method === 'OPTIONS') return response.writeHead(204, CORS).end()
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json(response, 200, { block: Number(await node('eth_blockNumber')), chainId: Number(await node('eth_chainId')) })
+      // `fork` tells a deployment tool that this is the door of a fork and not an endpoint of real Base.
+      const [block, chainId, metadata] = await Promise.all([node('eth_blockNumber'), node('eth_chainId'), node('anvil_metadata')])
+      return json(response, 200, { block: Number(block), chainId: Number(chainId), fork: true, instance: metadata.instanceId })
     }
     if (request.method === 'GET' && url.pathname === '/deployment.json') {
       const manifest = await readFile(`${DATA_DIR}/deployment.json`, 'utf8').catch(() => null)

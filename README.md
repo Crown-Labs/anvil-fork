@@ -7,7 +7,7 @@ Uniswap state, blocks that keep coming, prices that follow the live market, real
 |---|---|
 | `anvil` | The chain: a fork of Base (chain id 8453) that mines a block every `BLOCK_TIME` seconds and at once when a transaction arrives, and saves its state |
 | `world` | Gives every Aave reserve a price feed this stack controls and copies real Base's prices onto it every `FEED_INTERVAL` seconds; trades two Uniswap v3 pools to those prices each time; sets Aave's USDC collateral setting |
-| `deployer` | Deploys Kittycorn once per fork with `kittycorn-contracts/script/deploy/base`, then adds pool liquidity and vault deposits |
+| `deployer` | Deploys Kittycorn once per fork with `kittycorn-contracts/script/deploy/base`, then adds pool liquidity and vault deposits. Left out with `DEPLOY=outside`: see [Deploying from another machine](#deploying-from-another-machine) |
 | `postgres`, `ipfs`, `graph-node`, `subgraph` | The indexer and the Kittycorn subgraph, built from `v4-subgraph` for this deployment |
 | `rpc` | The public door: JSON-RPC, a faucet and the deployment manifest |
 | `otterscan` | A block explorer |
@@ -39,12 +39,13 @@ make status
 
 ```bash
 git clone -b feat/kittycorn-fork https://github.com/Crown-Labs/anvil-fork.git
-git clone -b feat/base-deployment --recurse-submodules https://github.com/Crown-Labs/kittycorn-contracts.git
 git clone -b feat/base-fork-network https://github.com/Crown-Labs/v4-subgraph.git
+# Only when the stack deploys Kittycorn by itself (DEPLOY=stack):
+git clone -b feat/base-deployment --recurse-submodules https://github.com/Crown-Labs/kittycorn-contracts.git
 cd anvil-fork && cp example.env .env
 ```
 
-The three checkouts sit side by side. `kittycorn-contracts` needs its submodules: the build copies its `lib` folder.
+The checkouts sit side by side. `kittycorn-contracts` needs its submodules: the build copies its `lib` folder.
 
 - **Ports.** Set `BIND_ADDRESS=127.0.0.1`, and move `ANVIL_RPC_PORT`, `GRAPH_PORT` or `OTTERSCAN_PORT` if another
   stack on the host holds 8545, 8100 or 8000.
@@ -58,6 +59,32 @@ The three checkouts sit side by side. `kittycorn-contracts` needs its submodules
   have a network named `custom_network` from another stack.
 - **The keeper** runs elsewhere and needs only the door's public address as its `FORK_URL`.
 
+## Deploying from another machine
+
+With `DEPLOY=outside` in the host's `.env` the stack runs the chain, the prices, the door and the indexer, and
+Kittycorn is deployed through the door: the same scripts, sending signed transactions the way a deployment reaches
+a public chain. The host then needs `anvil-fork` and `v4-subgraph` only. The deploying machine needs Docker, and
+`anvil-fork` and `kittycorn-contracts` side by side.
+
+| Step | Where | Command |
+|---|---|---|
+| 1 | host | `make up` |
+| 2 | deploying machine | `make key`: writes `outside/deployer.key`, a key for forks only, and prints its account |
+| 3 | host | `make fund a=<that account>` |
+| 4 | deploying machine | `make deploy door=http://<host>:8545 keeper=<the keeper's account>` (`owner=0x…` to name another owner than the deployer) |
+| 5 | host | `make manifest f=<outside/deployment.json of step 4, copied to the host>` |
+
+- **The key.** A transaction signed for the fork is valid on real Base, so the deployer's key must never hold
+  anything there. `make deploy` reads that key file and no other key, and no `.env` of the contracts checkout.
+- **The target.** `make deploy` sends to a door of this stack only: it looks for the fork's price board on chain and
+  for the door's `/health`, and stops before sending anything when either is missing.
+- **Step 5 follows step 4 at once.** The subgraph reads the deployment from its first block; the node keeps the
+  state of `HISTORY_BLOCKS` blocks, and a restarted node keeps none from before its restart. A deployment takes
+  about 80 blocks, and every transaction on the fork adds one. `make manifest` refuses a deployment that is too
+  old; then it is `make reset` and steps 1 to 5 again. Start the keeper after step 5.
+- **Reset.** After `make reset` the fork has no Kittycorn until steps 1 and 3 to 5 are done again. The same
+  deployer key gives the same contract addresses.
+
 ## Commands
 
 | Command | Effect |
@@ -69,6 +96,8 @@ The three checkouts sit side by side. `kittycorn-contracts` needs its submodules
 | `make price a=WETH p=-30` | Hold WETH 30% under the live price; `p=0` restores it, `a=clear` restores all |
 | `make aave m=real` | Put Aave's USDC loan-to-value at 0%, as real Base has it; `m=pre-incident` puts 75% back |
 | `make reset` | Throw the fork away; the next `make up` forks the latest block with the same contract addresses |
+| `make fund a=0x…`, `make manifest f=…` | With `DEPLOY=outside`: fund the outside deployer, publish its manifest |
+| `make key`, `make deploy door=… keeper=0x…` | On the deploying machine: make the fork-only key, deploy through a door |
 
 ## What differs from real Base
 
@@ -95,8 +124,9 @@ a wallet whose RPC was not changed sends it there.
 
 ## Limits worth knowing
 
-- **Old state.** The node answers reads of old state for `HISTORY_BLOCKS` blocks. The subgraph reads contracts at
-  the block of each event, so it is deployed with the contracts and has to stay within that distance of the head.
+- **Old state.** The node answers reads of old state for `HISTORY_BLOCKS` blocks, and after a restart for none
+  from before it. The subgraph reads contracts at the block of each event, so it is deployed with the contracts
+  and has to stay within that distance of the head.
   Changing the subgraph's mappings later means `make reset`.
 - **Gas estimates.** The node estimates with the previous block's time, which comes out short for calls that store
   the block time. The door raises every estimate by `GAS_PAD_PERCENT` (30).

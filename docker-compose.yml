@@ -40,6 +40,7 @@ services:
       UPSTREAM: ${RPC_FORK_URL}
       AAVE_USDC: ${AAVE_USDC:-pre-incident}
       FEED_INTERVAL: ${FEED_INTERVAL:-60}
+      HISTORY_BLOCKS: ${HISTORY_BLOCKS:-1000}
     depends_on:
       anvil:
         condition: service_healthy
@@ -50,8 +51,10 @@ services:
       retries: 60
     restart: unless-stopped
 
-  # Kittycorn itself, deployed once per fork with the contracts repository's own Base script.
+  # Kittycorn itself, deployed once per fork with the contracts repository's own Base script. The Makefile leaves
+  # this job out with DEPLOY=outside, and `make deploy` runs it on another machine against a fork's door.
   deployer:
+    profiles: ["deploy"]
     build:
       context: .
       target: deployer
@@ -68,8 +71,11 @@ services:
       LONG_EXPOSURE_BPS: ${LONG_EXPOSURE_BPS:-}
       SEED_VALUE: ${SEED_VALUE:-100000000000000}
       SEED_VAULT_DEPOSIT: ${SEED_VAULT_DEPOSIT:-20000000000}
+      HISTORY_BLOCKS: ${HISTORY_BLOCKS:-1000}
     volumes:
       - ${DATA_DIR:-./datadir}:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       world:
         condition: service_healthy
@@ -137,7 +143,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # The Kittycorn subgraph, built for this fork's deployment and handed to graph-node once.
+  # The Kittycorn subgraph: waits for the deployment's manifest, is built for it and handed to graph-node once.
   subgraph:
     build:
       context: .
@@ -149,11 +155,12 @@ services:
     environment:
       BLOCK_TIME: ${BLOCK_TIME:-12}
       SUBGRAPH_NAME: ${SUBGRAPH_NAME:-kittycorn/base}
+      NODE_RPC: http://anvil:8545
     volumes:
       - ${DATA_DIR:-./datadir}:/data
     depends_on:
-      deployer:
-        condition: service_completed_successfully
+      anvil:
+        condition: service_healthy
       graph-node:
         condition: service_started
     restart: "no"
