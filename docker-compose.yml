@@ -1,24 +1,185 @@
-version: "3.8"
+# A playable fork of Base with Kittycorn deployed on it: the node, its price feed, the deployment, the subgraph
+# and one public door. Settings come from .env (see example.env).
+name: kittycorn-fork
+
+x-tools: &tools
+  build:
+    context: .
+    target: tools
+  image: kittycorn-fork-tools
+  volumes:
+    - ${DATA_DIR:-./datadir}:/data
+
 services:
+  # The chain: a fork of Base that keeps producing blocks and saves its state.
   anvil:
-    container_name: anvil
-    image: ghcr.io/foundry-rs/foundry:nightly-a038646cde347afaae67cc955c1e99c22dc23875
+    <<: *tools
+    command: ["/fork/anvil/start.sh"]
+    environment:
+      RPC_FORK_URL: ${RPC_FORK_URL:?Set RPC_FORK_URL in .env to an archive Base endpoint}
+      RPC_FORK_BLOCK: ${RPC_FORK_BLOCK:-}
+      BLOCK_TIME: ${BLOCK_TIME:-12}
+      INSTANT: ${INSTANT:-true}
+      HISTORY_BLOCKS: ${HISTORY_BLOCKS:-1000}
+      STATE_INTERVAL: ${STATE_INTERVAL:-120}
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /data/ready && cast block-number --rpc-url http://127.0.0.1:8545"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    # Time to write the state file on the way down.
+    stop_grace_period: 3m
+    restart: unless-stopped
+
+  # The world around Kittycorn: Aave's price feeds, kept moving with the live market, and Aave's USDC setting.
+  world:
+    <<: *tools
+    command: ["bash", "-c", "rm -f /data/world-ready && /fork/world/bootstrap.sh && touch /data/world-ready && exec /fork/world/feed.sh"]
+    environment:
+      RPC: http://anvil:8545
+      UPSTREAM: ${RPC_FORK_URL}
+      AAVE_USDC: ${AAVE_USDC:-pre-incident}
+      FEED_INTERVAL: ${FEED_INTERVAL:-60}
+      HISTORY_BLOCKS: ${HISTORY_BLOCKS:-1000}
+    depends_on:
+      anvil:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /data/world-ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    restart: unless-stopped
+
+  # Kittycorn itself, deployed once per fork with the contracts repository's own Base script. The Makefile leaves
+  # this job out with DEPLOY=outside, and `make deploy` runs it on another machine against a fork's door.
+  deployer:
+    profiles: ["deploy"]
+    build:
+      context: .
+      target: deployer
+      additional_contexts:
+        contracts: ${CONTRACTS_DIR:-../kittycorn-contracts}
+      args:
+        CONTRACTS_COMMIT: ${CONTRACTS_COMMIT:-unknown}
+    image: kittycorn-fork-deployer
+    command: ["/fork/deploy/deploy.sh"]
+    environment:
+      RPC: http://anvil:8545
+      KEEPER_ADDRESS: ${KEEPER_ADDRESS:-}
+      OWNER_ADDRESS: ${OWNER_ADDRESS:-}
+      LONG_EXPOSURE_BPS: ${LONG_EXPOSURE_BPS:-}
+      SEED_VALUE: ${SEED_VALUE:-100000000000000}
+      SEED_VAULT_DEPOSIT: ${SEED_VAULT_DEPOSIT:-20000000000}
+      HISTORY_BLOCKS: ${HISTORY_BLOCKS:-1000}
+    volumes:
+      - ${DATA_DIR:-./datadir}:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      world:
+        condition: service_healthy
+    restart: "no"
+
+  # The public door: JSON-RPC without the node's cheat methods, a faucet and the deployment manifest.
+  rpc:
+    image: node:22-alpine
+    command: ["node", "/proxy/server.mjs"]
+    environment:
+      NODE_RPC: http://anvil:8545
+      GAS_PAD_PERCENT: ${GAS_PAD_PERCENT:-30}
+    volumes:
+      - ./proxy:/proxy:ro
+      - ${DATA_DIR:-./datadir}:/data:ro
     ports:
-      - ${ANVIL_RPC_PORT:-8545}:8545
-    command: 
-      - anvil -m "${MNEMONIC}" --host "0.0.0.0" --fork-url ${RPC_FORK_URL} --fork-block-number ${RPC_FORK_BLOCK}
-    networks:
-      - proxy-network
+      - "${BIND_ADDRESS:-0.0.0.0}:${ANVIL_RPC_PORT:-8545}:8545"
+    depends_on:
+      anvil:
+        condition: service_healthy
+    restart: unless-stopped
 
+  # The indexer: graph-node follows the fork and serves the Kittycorn subgraph.
+  postgres:
+    image: postgres:16
+    command: ["postgres", "-cshared_preload_libraries=pg_stat_statements"]
+    environment:
+      POSTGRES_USER: graph-node
+      POSTGRES_PASSWORD: let-me-in
+      POSTGRES_DB: graph-node
+      POSTGRES_INITDB_ARGS: "-E UTF8 --locale=C"
+    volumes:
+      - graph-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U graph-node"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  ipfs:
+    image: ipfs/kubo:v0.38.1
+    volumes:
+      - graph-ipfs:/data/ipfs
+    restart: unless-stopped
+
+  graph-node:
+    image: graphprotocol/graph-node:${GRAPH_NODE_TAG:-v0.45.0}
+    environment:
+      postgres_host: postgres
+      postgres_user: graph-node
+      postgres_pass: let-me-in
+      postgres_db: graph-node
+      ipfs: "ipfs:5001"
+      ethereum: "base:http://anvil:8545"
+      GRAPH_LOG: info
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${GRAPH_PORT:-8100}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ipfs:
+        condition: service_started
+      anvil:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The Kittycorn subgraph: waits for the deployment's manifest, is built for it and handed to graph-node once.
+  subgraph:
+    build:
+      context: .
+      target: subgraph
+      additional_contexts:
+        subgraph-src: ${SUBGRAPH_DIR:-../v4-subgraph}
+    image: kittycorn-fork-subgraph
+    command: ["/deploy.sh"]
+    environment:
+      BLOCK_TIME: ${BLOCK_TIME:-12}
+      SUBGRAPH_NAME: ${SUBGRAPH_NAME:-kittycorn/base}
+      NODE_RPC: http://anvil:8545
+    volumes:
+      - ${DATA_DIR:-./datadir}:/data
+    depends_on:
+      anvil:
+        condition: service_healthy
+      graph-node:
+        condition: service_started
+    restart: "no"
+
+  # A block explorer that runs in the browser and reads the public door.
   otterscan:
-   container_name: otterscan
-   image: otterscan/otterscan:latest
-   restart: "always"
-   ports:
-     - ${OTTERSCAN_PORT:-8000}:80
-   environment:
-     ERIGON_URL: http://127.0.0.1:8545/
+    image: otterscan/otterscan:latest
+    environment:
+      ERIGON_URL: ${PUBLIC_RPC_URL:-http://localhost:8545}
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${OTTERSCAN_PORT:-8000}:80"
+    restart: unless-stopped
 
+# The Blockscout stack in ./blockscout joins this network by name and reads the node at http://anvil:8545.
 networks:
-  proxy-network:
+  default:
     name: custom_network
+
+volumes:
+  graph-postgres:
+  graph-ipfs:
+
