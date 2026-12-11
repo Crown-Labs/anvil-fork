@@ -68,5 +68,7 @@ forge script script/deploy/base/KittycornDeploy.s.sol --rpc-url "$RPC" --unlocke
 forge script script/deploy/base/KittycornDeploy.s.sol --sig 'verify()' --rpc-url "$RPC" --sender "$DEPLOYER"
 jq '.confirmed = true' "$DEPLOYMENT_FILE" > "$DEPLOYMENT_FILE.tmp" && mv "$DEPLOYMENT_FILE.tmp" "$DEPLOYMENT_FILE"
 forge script script/deploy/base/KittycornSeed.s.sol --rpc-url "$RPC" --unlocked --sender "$DEPLOYER" --broadcast --slow
-cp "$DEPLOYMENT_FILE" "$MANIFEST"
+# The manifest the door serves also names the Uniswap pools this stack keeps at its oracle prices.
+jq --arg pools "$REFERENCE_POOLS" '.referencePools = ($pools | split(","))' "$DEPLOYMENT_FILE" > "$MANIFEST.tmp"
+mv "$MANIFEST.tmp" "$MANIFEST"
 log "Kittycorn deployed and seeded: $MANIFEST"

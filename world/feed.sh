@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Keep the fork's prices moving. Every FEED_INTERVAL seconds the Aave oracle prices of real Base are copied onto the
-# fork's price board in one transaction, so the fork follows the live market. An operator can bend a price for a
-# rehearsal with price.sh; that adjustment is applied on top until it is cleared.
+# fork's price board in one transaction, so the fork follows the live market, and the Uniswap reference pools are
+# traded to the new prices. An operator can bend a price for a rehearsal with price.sh; that adjustment is applied
+# on top until it is cleared.
 # When real Base cannot be read, the last prices are written again so that they do not go stale on the fork.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -39,6 +40,8 @@ while :; do
   fi
   if GAS_LIMIT=1500000 send_as "$WORLD" "$board" 'push(address[],int256[])' "[$reserves]" "[$(adjust "$last")]" 2>/dev/null; then
     log "prices pushed ($state)$([ -s "$DATA_DIR/price-adjust" ] && echo ', with adjustments')"
+    # The Uniswap reference pools follow at once, so that what trades against them sees the same market.
+    move_pools >/dev/null 2>&1 || log "the Uniswap reference pools could not be moved to the new prices"
   else
     log "price push failed"
   fi

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Prepare a fresh fork of Base, once: give every Aave reserve a price feed this stack controls, and put Aave's
-# USDC collateral setting where AAVE_USDC asks. Safe to run again; each step first reads what is already there.
+# Prepare a fresh fork of Base, once: give every Aave reserve a price feed this stack controls, put Aave's USDC
+# collateral setting where AAVE_USDC asks, and bring the Uniswap reference pools to the oracle's prices. Safe to
+# run again; each step first reads what is already there.
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./lib.sh
@@ -36,4 +37,16 @@ fi
 
 # 3. Aave's USDC collateral setting.
 ./aave.sh "${AAVE_USDC:-pre-incident}"
+
+# 4. The pool mover, and the reference pools at the oracle's prices before anything is deployed against them.
+mover=$(mover_address)
+if [ "$(cast code --rpc-url "$RPC" "$mover")" = 0x ]; then
+  set_eth "$MOVER_CREATOR" 1
+  bytecode=$(jq -r .bytecode.object contracts/out/PoolMover.sol/PoolMover.json)
+  send_as "$MOVER_CREATOR" --create "$bytecode$(cast abi-encode 'constructor(address,address)' "$WORLD" "$oracle" | cut -c3-)"
+  [ "$(cast code --rpc-url "$RPC" "$mover")" != 0x ] || { echo "The pool mover was not created at $mover" >&2; exit 1; }
+  log "pool mover created at $mover"
+fi
+move_pools >/dev/null
+log "Uniswap reference pools are at the oracle's prices"
 log "bootstrap done"

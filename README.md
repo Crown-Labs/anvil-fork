@@ -6,19 +6,20 @@ Uniswap state, blocks that keep coming, prices that follow the live market, real
 | Service | What it does |
 |---|---|
 | `anvil` | The chain: a fork of Base (chain id 8453) that mines a block every `BLOCK_TIME` seconds and at once when a transaction arrives, and saves its state |
-| `world` | Gives every Aave reserve a price feed this stack controls and copies real Base's prices onto it every `FEED_INTERVAL` seconds; sets Aave's USDC collateral setting |
+| `world` | Gives every Aave reserve a price feed this stack controls and copies real Base's prices onto it every `FEED_INTERVAL` seconds; trades two Uniswap v3 pools to those prices each time; sets Aave's USDC collateral setting |
 | `deployer` | Deploys Kittycorn once per fork with `kittycorn-contracts/script/deploy/base`, then adds pool liquidity and vault deposits |
 | `postgres`, `ipfs`, `graph-node`, `subgraph` | The indexer and the Kittycorn subgraph, built from `v4-subgraph` for this deployment |
 | `rpc` | The public door: JSON-RPC, a faucet and the deployment manifest |
 | `otterscan` | A block explorer |
 
 The keeper (arbitrage, strategy vaults, liquidations) is not part of this stack. It runs from `kittycorn-keeper`
-against the public door.
+against the public door, and the fork depends on it: without it the Kittycorn pools drift from the oracle price,
+the strategy vaults stop at their own price check and nothing is liquidated.
 
 ## Start
 
 ```bash
-cp example.env .env   # set RPC_FORK_URL to an archive Base endpoint, and KEEPER_ADDRESS
+cp example.env .env   # set RPC_FORK_URL to an archive Base endpoint, and KEEPER_ADDRESS (the keeper's `make setup` prints it)
 make up               # about three minutes the first time, then one
 make status
 ```
@@ -29,7 +30,7 @@ make status
 | Address | Use |
 |---|---|
 | `http://localhost:8545` | JSON-RPC for wallets, the app, the API and the keeper |
-| `http://localhost:8545/deployment.json` | Every deployed address: Bank, router, Tokenize vaults, pools and the six strategy vaults |
+| `http://localhost:8545/deployment.json` | Every deployed address: Bank, router, Tokenize vaults, pools and the six strategy vaults, and the two Uniswap reference pools |
 | `http://localhost:8545/faucet?address=0x…` | Adds 10 ETH, 100,000 USDC, 50 WETH and 2 cbBTC to a wallet |
 | `http://localhost:8100/subgraphs/name/kittycorn/base` | Subgraph queries |
 | `http://localhost:8000` | Otterscan |
@@ -57,8 +58,11 @@ make status
 - **Accounts without keys.** The deployer, the price pusher and the faucet are addresses nobody holds a key for;
   the node accepts their transactions unsigned, and only from inside the stack. The door refuses the node's cheat
   methods and unsigned sends.
-- **Other markets stand still.** Nobody but this stack and its users trades on the fork, so Uniswap's own pools
-  keep their price from the fork block.
+- **Two Uniswap pools follow the oracle; the rest stand still.** Nobody trades on a fork, so Uniswap's pools keep
+  their price from the fork block. The stack trades two of them, WETH/USDC and cbBTC/USDC at the 0.05% fee on
+  Uniswap v3, to the fork's oracle price after every price push, `make price` included. The manifest lists them
+  as `referencePools`, and the keeper's arbitrage trades the Kittycorn pools against them. Every other Uniswap
+  pool, v4 included, stays where the fork block left it.
 
 ## Using it with a wallet
 

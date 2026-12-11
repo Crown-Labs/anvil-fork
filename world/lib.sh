@@ -15,6 +15,12 @@ CBBTC=0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf
 WORLD=0x6C4cB047FB8e665906388f44898FAEF795097096     # pushes prices, owns the price board
 DEPLOYER=0x58e677449Ac6713e36466084bc092709AEdEA099  # deploys Kittycorn; the same address on every reset
 FAUCET=0xd6AF5b549393dF9791F94f0694Dc3e68073165bb    # hands test funds to wallets
+MOVER_CREATOR=0xB4c017e770849C3354A7029B6b6CAD5C055070d8  # creates the pool mover, and nothing else
+
+# Uniswap v3 pools of Base that are kept at the fork's oracle prices, one for each Kittycorn pool in the order the
+# deployment lists them: WETH/USDC and cbBTC/USDC, both at the 0.05% fee. The deployment manifest names them as
+# referencePools, and the keeper's arbitrage trades the Kittycorn pools against them.
+REFERENCE_POOLS=${REFERENCE_POOLS:-0xd0b53D9277642d899DF5C87A3966A349A798F224,0xfBB6Eed8e7aa03B138556eeDaF5D271A5E1e43ef}
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
@@ -38,7 +44,7 @@ send_as() {
 
 set_eth() { rpc anvil_setBalance "$1" "$(cast to-hex "$(cast to-wei "$2" ether)")"; }
 
-# Set an ERC-20 balance outright, in the token's raw units.
+# Set an ERC-20 balance outright: set_token <holder> <token> <amount in the token's raw units>.
 set_token() { rpc anvil_dealERC20 "$1" "$2" "$(cast to-hex "$3")"; }
 
 wait_rpc() {
@@ -54,3 +60,18 @@ aave_reserves() { call "$AAVE_POOL" 'getReservesList()(address[])' | list; }
 
 # The price board is the first contract the world account creates, so its address never changes.
 board_address() { cast compute-address "$WORLD" --nonce 0 | awk '{print $NF}'; }
+# The pool mover is the only contract its creator makes.
+mover_address() { cast compute-address "$MOVER_CREATOR" --nonce 0 | awk '{print $NF}'; }
+# Trade every reference pool to the fork's oracle price. The mover pays from balances the node sets for it.
+move_pools() {
+  local mover pool token moved=0
+  mover=$(mover_address)
+  for token in "$USDC" "$WETH" "$CBBTC"; do
+    set_token "$mover" "$token" 1000000000000000000000000000 || return 1
+  done
+  for pool in ${REFERENCE_POOLS//,/ }; do
+    GAS_LIMIT=25000000 send_as "$WORLD" "$mover" 'sync(address)' "$pool" || return 1
+    moved=$((moved + 1))
+  done
+  echo "$moved"
+}
