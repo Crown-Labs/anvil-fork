@@ -4,6 +4,8 @@ SHELL := /bin/bash
 CONTRACTS_DIR ?= ../kittycorn-contracts
 # Who deploys Kittycorn: the stack itself (stack), or another machine through the door (outside).
 DEPLOY ?= stack
+# The images are built from checkouts beside this folder, which newer Docker versions read only when allowed to.
+export BUILDX_BAKE_ENTITLEMENTS_FS ?= 0
 DOCKER := CONTRACTS_COMMIT=$$(git -C $(CONTRACTS_DIR) rev-parse --short HEAD 2>/dev/null || echo unknown) docker compose
 COMPOSE := COMPOSE_PROFILES=$(if $(filter outside,$(DEPLOY)),,deploy) $(DOCKER)
 # Stopping covers the deploy job whichever way the fork was started.
