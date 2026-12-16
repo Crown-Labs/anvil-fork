@@ -18,6 +18,10 @@ KEEPER_ADDRESS=${KEEPER_ADDRESS:-}
 # Oracle value per side of each pool (8 decimals) and USDC per vault (6 decimals).
 SEED_VALUE=${SEED_VALUE:-100000000000000}
 SEED_VAULT_DEPOSIT=${SEED_VAULT_DEPOSIT:-20000000000}
+# Symbol of a test token that Aave does not hold and no oracle prices. The deployment creates it, opens a pool of
+# it against cbBTC at one dollar a token and adds the vault that hedges that pool. Set it empty to leave all three
+# out: the deployment is then the six vaults alone.
+UNPRICED_MOCK=${UNPRICED_MOCK-RAINBOW}
 
 outside=false
 [ -z "${DEPLOYER_KEY_FILE:-}" ] || outside=true
@@ -94,6 +98,7 @@ export ACCOUNT=$account DEPLOY_OWNER=${OWNER_ADDRESS:-} DEPLOY_KEEPER=$KEEPER_AD
 export DEPLOY_UPGRADE_OWNER= DEPLOY_GUARDIAN= DEPLOY_FEE_RECIPIENT= DEPLOY_MANAGEMENT_FEE_BPS= DEPLOY_PERFORMANCE_FEE_BPS=
 export DEPLOY_MAX_DEBT_BPS= DEPLOY_MAX_SLIPPAGE_BPS= DEPLOY_MAX_PRICE_DEVIATION_BPS= DEPLOY_MAX_EXECUTION_LOSS_BPS=
 export DEPLOY_LONG_EXPOSURE_BPS=${LONG_EXPOSURE_BPS:-} PRIVATE_KEY= MNEMONIC=
+export DEPLOY_UNPRICED_MOCK=$UNPRICED_MOCK DEPLOY_UNPRICED_TOKEN= DEPLOY_UNPRICED_PRICE=
 export DEPLOYMENT_FILE=.anvil-logs/base-fork.json
 export SEED_VALUE SEED_VAULT_DEPOSIT
 

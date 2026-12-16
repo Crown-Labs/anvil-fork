@@ -30,7 +30,7 @@ make status
 | Address | Use |
 |---|---|
 | `http://localhost:8545` | JSON-RPC for wallets, the app, the API and the keeper |
-| `http://localhost:8545/deployment.json` | Every deployed address: Bank, router, Tokenize vaults, pools and the six strategy vaults, and the two Uniswap reference pools |
+| `http://localhost:8545/deployment.json` | Every deployed address: Bank, router, Tokenize vaults, pools and the strategy vaults (six, and a seventh on the RAINBOW pool), and the two Uniswap reference pools |
 | `http://localhost:8545/faucet?address=0x…` | Adds 10 ETH, 100,000 USDC, 50 WETH and 2 cbBTC to a wallet |
 | `http://localhost:8100/subgraphs/name/kittycorn/base` | Subgraph queries |
 | `http://localhost:8000` | Otterscan |
@@ -107,6 +107,14 @@ a public chain. The host then needs `anvil-fork` and `v4-subgraph` only. The dep
 - **Aave's USDC setting.** Since 29 October 2026 Aave lends nothing against USDC on Base (loan-to-value 0%). The
   fork starts with the earlier 75%, because the Bank refuses a collateral pool whose asset Aave lends nothing
   against. `make aave m=real` rehearses today's Base.
+- **A test token and a seventh vault.** The deployment creates RAINBOW, a token Aave does not hold and no oracle
+  prices, opens a RAINBOW/tcbBTC pool at one dollar a token and adds a vault that hedges it (policy
+  `single-collateral-hedge` in the manifest, with the token under `unpricedToken`). Anyone can mint RAINBOW: it
+  is a mock. Nothing holds that pool to a market price, so RAINBOW is worth what the pool says. For this vault
+  the deployment also raises the Bank's margin haircut for USDC from 20% to 25%, what Aave takes off USDC as
+  collateral, and that setting counts for USDC margin in every pool. `UNPRICED_MOCK=` in `.env` leaves the
+  token, the pool, the vault and the haircut out; another symbol renames the token. It cannot be deployed with
+  `make aave m=real`: the vault's margin is USDC.
 - **Accounts without keys.** The deployer, the price pusher and the faucet are addresses nobody holds a key for;
   the node accepts their transactions unsigned, and only from inside the stack. The door refuses the node's cheat
   methods and unsigned sends.
