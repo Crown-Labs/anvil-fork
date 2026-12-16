@@ -41,7 +41,7 @@ make status
 git clone -b feat/kittycorn-fork https://github.com/Crown-Labs/anvil-fork.git
 git clone -b feat/base-fork-network https://github.com/Crown-Labs/v4-subgraph.git
 # Only when the stack deploys Kittycorn by itself (DEPLOY=stack):
-git clone -b feat/base-deployment --recurse-submodules https://github.com/Crown-Labs/kittycorn-contracts.git
+git clone --recurse-submodules https://github.com/Crown-Labs/kittycorn-contracts.git
 cd anvil-fork && cp example.env .env
 ```
 
@@ -110,7 +110,9 @@ a public chain. The host then needs `anvil-fork` and `v4-subgraph` only. The dep
 - **A test token and a seventh vault.** The deployment creates RAINBOW, a token Aave does not hold and no oracle
   prices, opens a RAINBOW/tcbBTC pool at one dollar a token and adds a vault that hedges it (policy
   `single-collateral-hedge` in the manifest, with the token under `unpricedToken`). Anyone can mint RAINBOW: it
-  is a mock. Nothing holds that pool to a market price, so RAINBOW is worth what the pool says. For this vault
+  is a mock. Nothing holds that pool to a market price, so RAINBOW is worth what the pool says: the vault values
+  it at the pool's 30-minute average, which the pool's hook records (`oracleHook` in the manifest; the other
+  pools have no hook). The keeper can open the vault's position once the pool is 30 minutes old. For this vault
   the deployment also raises the Bank's margin haircut for USDC from 20% to 25%, what Aave takes off USDC as
   collateral, and that setting counts for USDC margin in every pool. `UNPRICED_MOCK=` in `.env` leaves the
   token, the pool, the vault and the haircut out; another symbol renames the token. It cannot be deployed with
