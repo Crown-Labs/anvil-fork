@@ -5,3 +5,9 @@ blockscout/redis-data
 blockscout/logs
 blockscout/tmp
 blockscout/postgres-data
+datadir/
+world/contracts/out/
+world/contracts/cache/
+.DS_Store
+# The deploying machine's fork-only key and the manifest it writes
+outside/
