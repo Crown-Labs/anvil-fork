@@ -98,6 +98,7 @@ a public chain. The host then needs `anvil-fork` and `v4-subgraph` only. The dep
 | `make reset` | Throw the fork away; the next `make up` forks the latest block with the same contract addresses |
 | `make fund a=0x…`, `make manifest f=…` | With `DEPLOY=outside`: fund the outside deployer, publish its manifest |
 | `make key`, `make deploy door=… keeper=0x…` | On the deploying machine: make the fork-only key, deploy through a door |
+| `make deploy-check door=…` | On the deploying machine: compare the deployment of `outside/deployment.json` with the settings and print every address; sends nothing |
 
 ## What differs from real Base
 

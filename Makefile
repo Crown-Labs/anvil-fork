@@ -15,7 +15,7 @@ OUTSIDE := RPC_FORK_URL=unused DATA_DIR=./outside $(COMPOSE)
 DOOR := http://localhost:$(or $(ANVIL_RPC_PORT),8545)
 GRAPH := http://localhost:$(or $(GRAPH_PORT),8100)/subgraphs/name/kittycorn/base
 
-.PHONY: help up down logs status reset faucet price aave fund manifest key deploy
+.PHONY: help up down logs status reset faucet price aave fund manifest key deploy deploy-check
 
 help: ## Show commands
 	@awk '/^[a-z-]+:.*## / {split($$0,a,"## "); sub(/:.*/,"",a[1]); printf "  %-8s %s\n",a[1],a[2]}' Makefile
@@ -68,3 +68,8 @@ deploy: ## On the deploying machine: deploy Kittycorn through a fork's door: mak
 	@$(OUTSIDE) build -q deployer
 	@$(OUTSIDE) run --rm --no-deps -e RPC="$(door)" -e DEPLOYER_KEY_FILE=/data/deployer.key -e KEEPER_ADDRESS="$(keeper)" -e OWNER_ADDRESS="$(owner)" deployer /fork/deploy/deploy.sh
 	@echo "The manifest: outside/deployment.json"
+
+deploy-check: ## On the deploying machine: check the deployment of outside/deployment.json and print every address: make deploy-check door=http://host:8545
+	@[ -n "$(door)" ] || { echo "make deploy-check door=http://<fork host>:8545"; exit 1; }
+	@$(OUTSIDE) build -q deployer
+	@$(OUTSIDE) run --rm --no-deps -e RPC="$(door)" -e CHECK_ONLY=true deployer /fork/deploy/deploy.sh

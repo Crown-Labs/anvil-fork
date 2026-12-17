@@ -25,10 +25,17 @@ UNPRICED_MOCK=${UNPRICED_MOCK-RAINBOW}
 
 outside=false
 [ -z "${DEPLOYER_KEY_FILE:-}" ] || outside=true
+# CHECK_ONLY=true sends nothing: it compares the deployment the manifest names with the settings and prints
+# every address.
+check=false
+[ "${CHECK_ONLY:-}" != true ] || check=true
 RPC=${RPC%/}
 
 wait_rpc
-if $outside; then
+if $check; then
+  [ -s "$MANIFEST" ] || { echo "No manifest at $MANIFEST: nothing to check" >&2; exit 1; }
+  account=$(jq -r .account "$MANIFEST")
+elif $outside; then
   # Real Base answers to chain id 8453 too, and a transaction signed for the fork is valid there. Only a fork of
   # this stack has the price board, created by an account nobody holds a key for, so its code is the proof of
   # where these transactions are about to go.
@@ -45,7 +52,7 @@ else
   account=$DEPLOYER
   sender=(--unlocked --sender "$DEPLOYER")
 fi
-if [ -f "$MANIFEST" ] && [ "$(cast code --rpc-url "$RPC" "$(jq -r .bank "$MANIFEST")")" != 0x ]; then
+if ! $check && [ -f "$MANIFEST" ] && [ "$(cast code --rpc-url "$RPC" "$(jq -r .bank "$MANIFEST")")" != 0x ]; then
   log "Kittycorn is already deployed: Bank $(jq -r .bank "$MANIFEST"). Remove the earlier deployment.json to deploy another."; exit 0
 fi
 
@@ -69,13 +76,17 @@ trend_history() {
 }
 
 mkdir -p "$CONTRACTS_DIR/.anvil-logs"
-export TREND_FILE_ETH TREND_FILE_BTC
-TREND_FILE_ETH=$(trend_history ETHUSDT)
-TREND_FILE_BTC=$(trend_history BTCUSDT)
+if ! $check; then
+  export TREND_FILE_ETH TREND_FILE_BTC
+  TREND_FILE_ETH=$(trend_history ETHUSDT)
+  TREND_FILE_BTC=$(trend_history BTCUSDT)
+fi
 
 # The deployer pays the vault seeds, the pool liquidity and the vault deposits from its own balance. The stack
 # sets that balance itself; an outside deployer is funded on the fork's host, where the node's cheat methods are.
-if $outside; then
+if $check; then
+  ANVIL_INSTANCE=$(jq -r .nodeInstance "$MANIFEST")
+elif $outside; then
   enough() { [ "$(echo "$1 >= $2" | bc)" = 1 ]; }
   holds() { call "$1" 'balanceOf(address)(uint256)' "$account" | value; }
   if ! enough "$(cast balance --rpc-url "$RPC" "$account")" "$(cast to-wei 1 ether)" \
@@ -103,6 +114,11 @@ export DEPLOYMENT_FILE=.anvil-logs/base-fork.json
 export SEED_VALUE SEED_VAULT_DEPOSIT
 
 cd "$CONTRACTS_DIR"
+if $check; then
+  cp "$MANIFEST" "$DEPLOYMENT_FILE"
+  forge script script/deploy/base/KittycornDeploy.s.sol --sig 'check()' --rpc-url "$RPC" --sender "$account"
+  exit 0
+fi
 rm -f "$DEPLOYMENT_FILE"
 log "deploying Kittycorn from $(cat .commit 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo 'an unversioned checkout')"
 forge script script/deploy/base/KittycornDeploy.s.sol --rpc-url "$RPC" "${sender[@]}" --broadcast --slow
