@@ -43,9 +43,16 @@ async function node(method, params = []) {
   return body.result
 }
 
+// A call that names no contract runs the code it carries. Twice the node stopped answering seconds after such a
+// call overflowed its stack, so the door refuses them. Gas estimates for deployments still pass.
+const carriesCode = (request) => request?.method === 'eth_call' && !request.params?.[0]?.to
+
 async function forward(request) {
   if (refused(request?.method)) {
     return { jsonrpc: '2.0', id: request?.id ?? null, error: { code: -32601, message: `Method ${request?.method} is not available on this fork` } }
+  }
+  if (carriesCode(request)) {
+    return { jsonrpc: '2.0', id: request.id ?? null, error: { code: -32602, message: 'eth_call without a "to" address is not available on this fork' } }
   }
   const response = await fetch(NODE, {
     method: 'POST',

@@ -12,7 +12,7 @@ PORT=${PORT:-8545}
 BLOCK_TIME=${BLOCK_TIME:-12}          # seconds between blocks when nothing happens
 INSTANT=${INSTANT:-true}              # also mine at once when a transaction arrives
 HISTORY_BLOCKS=${HISTORY_BLOCKS:-1000} # how many blocks back old state stays readable (about 0.8 MB of memory each)
-STATE_INTERVAL=${STATE_INTERVAL:-120} # seconds between saves of the state file
+STATE_INTERVAL=${STATE_INTERVAL:-60} # seconds between saves of the state file
 rpc=http://127.0.0.1:$PORT
 mkdir -p "$DATA_DIR"
 rm -f "$DATA_DIR/ready"
@@ -50,4 +50,18 @@ cast rpc --rpc-url "$rpc" evm_setNextBlockTimestamp "$next" >/dev/null
 [ "$INSTANT" = true ] || cast rpc --rpc-url "$rpc" evm_setIntervalMining "$BLOCK_TIME" >/dev/null
 echo "fork of Base at block $fork_block: head $(cast block-number --rpc-url "$rpc"), next block time $next (last $last)"
 touch "$DATA_DIR/ready"
+
+# A node that stops answering is killed, and the script ends with it: Docker starts the container again and the node
+# resumes from the state it last saved. Three checks in a row must fail, about half a minute.
+misses=0
+while kill -0 "$pid" 2>/dev/null; do
+  sleep 10 &
+  wait $! || true
+  if timeout 5 cast block-number --rpc-url "$rpc" >/dev/null 2>&1; then misses=0; else misses=$((misses + 1)); fi
+  if [ "$misses" -ge 3 ]; then
+    echo "anvil stopped answering: killing it so that the container restarts" >&2
+    kill -KILL "$pid" 2>/dev/null || true
+    exit 1
+  fi
+done
 wait "$pid"

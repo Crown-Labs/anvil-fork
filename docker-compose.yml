@@ -21,7 +21,7 @@ services:
       BLOCK_TIME: ${BLOCK_TIME:-12}
       INSTANT: ${INSTANT:-true}
       HISTORY_BLOCKS: ${HISTORY_BLOCKS:-1000}
-      STATE_INTERVAL: ${STATE_INTERVAL:-120}
+      STATE_INTERVAL: ${STATE_INTERVAL:-60}
     healthcheck:
       test: ["CMD-SHELL", "test -f /data/ready && cast block-number --rpc-url http://127.0.0.1:8545"]
       interval: 5s
