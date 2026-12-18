@@ -146,6 +146,9 @@ a wallet whose RPC was not changed sends it there.
 - **Restart.** A node resumed from its state would restart its clock at the fork block; `anvil/start.sh` sets the
   next block's time first. After a crash the last `STATE_INTERVAL` seconds of blocks are gone, and graph-node rolls
   back to match.
+- **A node that hangs.** The node has stopped answering twice, each time seconds after an `eth_call` that named
+  no contract overflowed its stack. The door refuses such calls, and `anvil/start.sh` kills a node that fails
+  three checks in a row (about half a minute): the container restarts and the node resumes as after a crash.
 
 ## Blockscout
 
