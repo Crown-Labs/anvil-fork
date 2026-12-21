@@ -103,10 +103,13 @@ else
 fi
 export ANVIL_INSTANCE
 
-# Every role and limit the script reads is set here, empty meaning its default, so nothing leaks in from a .env
-# file in the contracts checkout. The empty key variables keep Forge from loading a key it has no use for.
-export ACCOUNT=$account DEPLOY_OWNER=${OWNER_ADDRESS:-} DEPLOY_KEEPER=$KEEPER_ADDRESS
-export DEPLOY_UPGRADE_OWNER= DEPLOY_GUARDIAN= DEPLOY_FEE_RECIPIENT= DEPLOY_MANAGEMENT_FEE_BPS= DEPLOY_PERFORMANCE_FEE_BPS=
+# Every role and limit the script reads is set here, so nothing leaks in from a .env file in the contracts
+# checkout. The script has no default for a role: the owner is OWNER_ADDRESS or the deployer, the upgrade owner,
+# guardian and fee recipient are the owner, and the keeper is KEEPER_ADDRESS or the deployer. An empty limit means
+# its default. The empty key variables keep Forge from loading a key it has no use for.
+export ACCOUNT=$account DEPLOY_OWNER=${OWNER_ADDRESS:-$account} DEPLOY_KEEPER=${KEEPER_ADDRESS:-$account}
+export DEPLOY_UPGRADE_OWNER=$DEPLOY_OWNER DEPLOY_GUARDIAN=$DEPLOY_OWNER DEPLOY_FEE_RECIPIENT=$DEPLOY_OWNER
+export DEPLOY_MANAGEMENT_FEE_BPS= DEPLOY_PERFORMANCE_FEE_BPS=
 export DEPLOY_MAX_DEBT_BPS= DEPLOY_MAX_SLIPPAGE_BPS= DEPLOY_MAX_PRICE_DEVIATION_BPS= DEPLOY_MAX_EXECUTION_LOSS_BPS=
 export DEPLOY_LONG_EXPOSURE_BPS=${LONG_EXPOSURE_BPS:-} PRIVATE_KEY= MNEMONIC=
 export DEPLOY_UNPRICED_MOCK=$UNPRICED_MOCK DEPLOY_UNPRICED_TOKEN= DEPLOY_UNPRICED_PRICE= DEPLOY_UNPRICED_MIN_DEPTH=
