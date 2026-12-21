@@ -12,14 +12,14 @@ Uniswap state, blocks that keep coming, prices that follow the live market, real
 | `rpc` | The public door: JSON-RPC, a faucet and the deployment manifest |
 | `otterscan` | A block explorer |
 
-The keeper (arbitrage, strategy vaults, liquidations) is not part of this stack. It runs from `kittycorn-keeper`
-against the public door, and the fork depends on it: without it the Kittycorn pools drift from the oracle price,
+The bots (strategy keeper, arbitrage, liquidator, guardian) are not part of this stack. They run from
+`kittycorn-bots` against the public door, and the fork depends on them: without it the Kittycorn pools drift from the oracle price,
 the strategy vaults stop at their own price check and nothing is liquidated.
 
 ## Start
 
 ```bash
-cp example.env .env   # set RPC_FORK_URL to an archive Base endpoint, and KEEPER_ADDRESS (the keeper's `make setup` prints it)
+cp example.env .env   # set RPC_FORK_URL to an archive Base endpoint, and KEEPER_ADDRESS (`make setup` in kittycorn-bots prints it)
 make up               # about three minutes the first time, then one
 make status
 ```
@@ -29,7 +29,7 @@ make status
 
 | Address | Use |
 |---|---|
-| `http://localhost:8545` | JSON-RPC for wallets, the app, the API and the keeper |
+| `http://localhost:8545` | JSON-RPC for wallets, the app, the API and the bots |
 | `http://localhost:8545/deployment.json` | Every deployed address: Bank, router, Tokenize vaults, pools and the strategy vaults (six, and a seventh on the RAINBOW pool), and the two Uniswap reference pools |
 | `http://localhost:8545/faucet?address=0x…` | Adds 10 ETH, 100,000 USDC, 50 WETH and 2 cbBTC to a wallet |
 | `http://localhost:8100/subgraphs/name/kittycorn/base` | Subgraph queries |
@@ -57,7 +57,7 @@ The checkouts sit side by side. `kittycorn-contracts` needs its submodules: the 
   seen yet is a request to `RPC_FORK_URL`. Keep the address inside the team.
 - **Docker.** Compose must know `additional_contexts` (Docker Compose 2.17 or later), and the host must not already
   have a network named `custom_network` from another stack.
-- **The keeper** runs elsewhere and needs only the door's public address as its `FORK_URL`.
+- **The bots** run elsewhere (`kittycorn-bots`) and need only the door's public address as their `FORK_URL`.
 
 ## Deploying from another machine
 
@@ -81,7 +81,7 @@ a public chain. The host then needs `anvil-fork` and `v4-subgraph` only. The dep
 - **Step 5 follows step 4 at once.** The subgraph reads the deployment from its first block; the node keeps the
   state of `HISTORY_BLOCKS` blocks, and a restarted node keeps none from before its restart. A deployment takes
   about 80 blocks, and every transaction on the fork adds one. `make manifest` refuses a deployment that is too
-  old; then it is `make reset` and steps 1 to 5 again. Start the keeper after step 5.
+  old; then it is `make reset` and steps 1 to 5 again. Start the bots (`make bots` in kittycorn-bots) after step 5.
 - **Reset.** After `make reset` the fork has no Kittycorn until steps 1 and 3 to 5 are done again. The same
   deployer key gives the same contract addresses.
 
@@ -113,7 +113,7 @@ a public chain. The host then needs `anvil-fork` and `v4-subgraph` only. The dep
   `single-collateral-hedge` in the manifest, with the token under `unpricedToken`). Anyone can mint RAINBOW: it
   is a mock. Nothing holds that pool to a market price, so RAINBOW is worth what the pool says: the vault values
   it at the pool's 30-minute average, which the pool's hook records (`oracleHook` in the manifest; the other
-  pools have no hook). The keeper can open the vault's position once the pool is 30 minutes old. For this vault
+  pools have no hook). The strategy keeper can open the vault's position once the pool is 30 minutes old. For this vault
   the deployment also raises the Bank's margin haircut for USDC from 20% to 25%, what Aave takes off USDC as
   collateral, and that setting counts for USDC margin in every pool. `UNPRICED_MOCK=` in `.env` leaves the
   token, the pool, the vault and the haircut out; another symbol renames the token. It cannot be deployed with
@@ -124,7 +124,7 @@ a public chain. The host then needs `anvil-fork` and `v4-subgraph` only. The dep
 - **Two Uniswap pools follow the oracle; the rest stand still.** Nobody trades on a fork, so Uniswap's pools keep
   their price from the fork block. The stack trades two of them, WETH/USDC and cbBTC/USDC at the 0.05% fee on
   Uniswap v3, to the fork's oracle price after every price push, `make price` included. The manifest lists them
-  as `referencePools`, and the keeper's arbitrage trades the Kittycorn pools against them. Every other Uniswap
+  as `referencePools`, and the arbitrage bot trades the Kittycorn pools against them. Every other Uniswap
   pool, v4 included, stays where the fork block left it.
 
 ## Using it with a wallet
